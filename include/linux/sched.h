@@ -1079,6 +1079,26 @@ struct wake_q_node {
 	struct wake_q_node *next;
 };
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+/* Learned WF_SYNC honesty of a waker, see kernel/sched/fair.c */
+struct poc_sync {
+	u64				mark;		/* times the pending sync wake, see poc_sync_flip() */
+	u16				hist;		/* last 16 resolved sync wakes, bit = 1: a lie */
+	u16				chain;		/* same 16, bit = 1: more sync wakes joined it */
+	u8				lie_log2;	/* log2 of how long a lie ran on, in ns, rounded up */
+	u8				on_waker_cpu:1;	/* pending wake's wakee on our CPU may preempt us */
+	u8				sampled:1;	/* hist holds at least one resolved sync wake */
+	u8				joined:1;	/* the pending wake has had others join it */
+	u8				explore:4;	/* preemptible handoffs, wraps: 0 = sample one */
+};
+
+/*
+ * a new task: 16 lies of 16us each, so it earns a handoff by 16 honest wakes;
+ * no chained wakes, as only an observed one should count
+ */
+#define POC_SYNC_INIT	((struct poc_sync){ .hist = 0xffff, .lie_log2 = 14 })
+#endif
+
 struct wake_q_head {
 	struct wake_q_node *first;
 	struct wake_q_node **lastp;
@@ -1218,22 +1238,15 @@ struct sched_domain_shared {
 	u64		poc_primary_mask;	/* bitmask of core representative CPUs */
 #endif
 	/*
-	 * Hot write path: idle state flag arrays (lock-free mode).
-	 * Active only when sched_poc_lockless_bitmap=0.
+	 * Lazy commit: reader-facing busy mask + pending bits.
+	 * Readers: single atomic64_read (MOV on x86); idle = ~busy.
+	 * Writers: atomic_or / atomic64_set on the shared cacheline.
 	 */
-	u8		poc_idle_cpus[64] ____cacheline_aligned;
-#ifdef CONFIG_SCHED_SMT
-	u8		poc_idle_cores[64] ____cacheline_aligned;
-#endif
-	/*
-	 * Hot read/write path: idle state bitmaps (bitmap mode, default).
-	 */
-	atomic64_t	poc_idle_cpus_mask ____cacheline_aligned;
-#ifdef CONFIG_SCHED_SMT
-	atomic64_t	poc_idle_cores_mask ____cacheline_aligned;
-#endif
+	atomic64_t	poc_busy_mask ____cacheline_aligned;
+	atomic64_t	poc_pending ____cacheline_aligned;	/* one bit per LLC CPU */
 	/*
 	 * Read-only lookup tables (written once at init).
+	 * Cacheline-aligned for exact prefetch targeting.
 	 */
 	u64		poc_cluster_mask[64] ____cacheline_aligned;
 #ifdef CONFIG_SCHED_SMT
@@ -1768,6 +1781,10 @@ struct task_struct {
 	struct sched_entity se;
 #ifdef CONFIG_SCHED_BORE
 	struct bore_ctx bore;
+#endif
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	struct poc_sync			poc_sync;
+	int				recent_used_cpu;
 #endif
 	struct sched_rt_entity rt;
 	u64 last_sleep_ts;

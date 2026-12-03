@@ -38,6 +38,9 @@
 #include "sched.h"
 #include "tune.h"
 #include "walt.h"
+#ifdef CONFIG_SCHED_POC_SELECTOR
+#include "poc_sync.h"
+#endif
 #include <trace/events/sched.h>
 
 #ifdef CONFIG_SCHED_WALT
@@ -759,7 +762,7 @@ static u64 sched_vslice(struct cfs_rq *cfs_rq, struct sched_entity *se)
 }
 
 #ifdef CONFIG_SMP
-static int select_idle_sibling(struct task_struct *p, int prev_cpu, int cpu);
+static int select_idle_sibling(struct task_struct *p, int prev_cpu, int cpu, int sync);
 static unsigned long task_h_load(struct task_struct *p);
 
 /*
@@ -1700,7 +1703,7 @@ balance:
 		 */
 		local_irq_disable();
 		env->dst_cpu = select_idle_sibling(env->p, env->src_cpu,
-						   env->dst_cpu);
+						   env->dst_cpu, 0);
 		local_irq_enable();
 	}
 
@@ -5188,6 +5191,11 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 
 #endif /* CONFIG_SMP */
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+	if (task_sleep)
+		poc_sync_note_sleep(p);
+#endif
+
 	hrtick_update(rq);
 }
 
@@ -6851,10 +6859,22 @@ static int select_idle_cpu(struct task_struct *p, struct sched_domain *sd, int t
 	return cpu;
 }
 
+#ifdef CONFIG_SCHED_POC_SELECTOR
+/*
+ * Non-SMT fallback for POC v3's is_idle_core(): this kernel builds no
+ * CONFIG_SCHED_SMT, so a "core" is a single CPU.
+ */
+static inline bool is_idle_core(int cpu)
+{
+	return idle_cpu(cpu);
+}
+#include "poc_selector.c"
+#endif
+
 /*
  * Try and locate an idle core/thread in the LLC cache domain.
  */
-static int select_idle_sibling(struct task_struct *p, int prev, int target)
+static int select_idle_sibling(struct task_struct *p, int prev, int target, int sync)
 {
 	struct sched_domain *sd;
 	struct sched_group *sg;
@@ -6868,26 +6888,25 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target)
 
 #ifdef CONFIG_SCHED_POC_SELECTOR
 	/*
-	 * POC Selector fast path: O(1) idle-CPU lookup via the per-LLC bitmap.
-	 * Purely additive — if the static key is off, the system is asymmetric,
-	 * or POC finds nothing (>=0 means "use this CPU"), we fall through to
-	 * the stock select_idle_sibling logic below unchanged.
+	 * POC Selector fast path: O(1) idle-CPU lookup via the per-LLC
+	 * lazy-commit busy mask.  Purely additive — if the static key is
+	 * off, the system is asymmetric, or POC finds nothing (>=0 means
+	 * "use this CPU"), we fall through to the stock select_idle_sibling
+	 * logic below unchanged.  A -2 return ("give_up") means POC decided
+	 * broader CFS search is not worthwhile.
 	 */
 	{
-		struct sched_domain_shared *sd_share =
-			rcu_dereference(per_cpu(sd_llc_shared, target));
+		int recent_used_cpu = p->recent_used_cpu;
+		int poc_cpu;
 
-		if (static_branch_likely(&poc_selector_active) &&
-		    !poc_asym_cpucap_active() && sd_share &&
-		    likely(sd_share->poc_fast_eligible)) {
-			int poc_cpu = select_idle_cpu_poc(target, prev, -1, 0,
-							  sd_share,
-							  tsk_cpus_allowed(p));
-			if (poc_cpu >= 0) {
-				schedstat_inc(p->se.statistics.nr_wakeups_sis_idle);
-				return poc_cpu;
-			}
+		p->recent_used_cpu = prev;
+		poc_cpu = poc_select_idle_sibling(p, prev, target, recent_used_cpu);
+		if (poc_cpu >= 0) {
+			schedstat_inc(p->se.statistics.nr_wakeups_sis_idle);
+			return poc_cpu;
 		}
+		if (unlikely(poc_cpu == -2))
+			return target;
 	}
 #endif /* CONFIG_SCHED_POC_SELECTOR */
 
@@ -7840,9 +7859,14 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int sd_flag, int wake_f
 	}
 
 	if (!sd) {
-		if (sd_flag & SD_BALANCE_WAKE) /* XXX always ? */
-			new_cpu = select_idle_sibling(p, prev_cpu, new_cpu);
-
+		if (sd_flag & SD_BALANCE_WAKE) {
+#ifdef CONFIG_SCHED_POC_SELECTOR
+			if (static_branch_likely(&poc_selector_active))
+				new_cpu = poc_select_wake_cpu(p, prev_cpu, new_cpu, sync);
+			else
+#endif
+				new_cpu = select_idle_sibling(p, prev_cpu, new_cpu, sync);
+		}
 	} else {
 		new_cpu = find_idlest_cpu(sd, p, cpu, prev_cpu, sd_flag);
 	}
@@ -8045,6 +8069,10 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 		 */
 		if (!next_buddy_marked)
 			set_next_buddy(pse);
+#ifdef CONFIG_SCHED_POC_SELECTOR
+		if (poc_sync_wakee_waits(rq, curr, p, wake_flags))
+			return;
+#endif
 		goto preempt;
 	}
 

@@ -1,5 +1,6 @@
 ccflags-y += -Idrivers/media/platform/msm/camera_v2-legacy
 ccflags-y += -Idrivers/media/platform/msm/camera_v2-legacy/sensor
+ccflags-y += -Idrivers/media/platform/msm/camera_v2-legacy/sensor/io
 ccflags-y += -Idrivers/media/platform/msm/camera_v2-legacy/codecs
 ccflags-y += -Idrivers/media/platform/msm/camera_v2-legacy/isps
 ccflags-y += -Idrivers/media/platform/msm/camera_v2-legacy/pproc

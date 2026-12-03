@@ -637,6 +637,6 @@ DEFINE_EVENT(hfi1_bct_template, bct_get,
 
 #undef TRACE_INCLUDE_PATH
 #undef TRACE_INCLUDE_FILE
-#define TRACE_INCLUDE_PATH .
+#define TRACE_INCLUDE_PATH ../drivers/infiniband/hw/hfi1
 #define TRACE_INCLUDE_FILE trace_tx
 #include <trace/define_trace.h>

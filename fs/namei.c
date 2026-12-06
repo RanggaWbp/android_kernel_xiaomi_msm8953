@@ -3902,7 +3902,20 @@ static struct file *path_openat(struct nameidata *nd,
 			fake_filename = susfs_open_redirect_spoof_do_sys_openat(nd->path.dentry->d_inode);
 			if (fake_filename && !IS_ERR(fake_filename)) {
 				const char *new_s = NULL;
+				struct file *new_file;
+
 				terminate_walk(nd);
+				new_file = get_empty_filp();
+				if (IS_ERR(new_file)) {
+					fput(file);
+					putname(fake_filename);
+					return new_file;
+				}
+				new_file->f_flags = op->open_flag;
+				fput(file);
+				file = new_file;
+				opened = 0;
+
 				restore_nameidata();
 				set_nameidata(nd, old_dfd, fake_filename);
 				new_s = path_init(nd, flags);
@@ -3923,9 +3936,9 @@ static struct file *path_openat(struct nameidata *nd,
 				while (!(error = link_path_walk(new_s, nd)) &&
 					(error = do_last(nd, file, op, &opened)) > 0) {
 					nd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);
-					s = trailing_symlink(nd);
-					if (IS_ERR(s)) {
-						error = PTR_ERR(s);
+					new_s = trailing_symlink(nd);
+					if (IS_ERR(new_s)) {
+						error = PTR_ERR(new_s);
 						break;
 					}
 				}
@@ -5158,7 +5171,7 @@ int generic_readlink(struct dentry *dentry, char __user *buffer, int buflen)
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 	if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
 		res = susfs_open_redirect_spoof_vfs_readlink(inode, buffer, buflen);
-		if (!res) {
+		if (res != -ENOENT) {
 			do_delayed_call(&done);
 			return res;
 		}

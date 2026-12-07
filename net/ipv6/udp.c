@@ -21,6 +21,7 @@
  *      2 of the License, or (at your option) any later version.
  */
 
+#include <linux/vpnhide.h>
 #include <linux/errno.h>
 #include <linux/types.h>
 #include <linux/socket.h>
@@ -1122,6 +1123,13 @@ int udpv6_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
 	ipc6.hlimit = -1;
 	ipc6.tclass = -1;
 	ipc6.dontfrag = -1;
+#ifdef CONFIG_VPNHIDE
+	{
+		int _err = 0;
+		if (vpnhide_udp_sendmsg_pre(sk, msg, len, &_err))
+			return _err;
+	}
+#endif
 	sockc.tsflags = sk->sk_tsflags;
 
 	/* destination address check */

@@ -34,3 +34,4 @@ obj-$(CONFIG_INTEGRITY)			+= integrity/
 
 # Baseband-guard LSM (see Baseband-guard/ submodule)
 obj-$(CONFIG_BBG)			+= baseband-guard/
+obj-$(CONFIG_VPNHIDE)			+= vpnhide/

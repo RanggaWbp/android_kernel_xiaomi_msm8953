@@ -242,5 +242,7 @@ config DEFAULT_SECURITY
 
 source "security/baseband-guard/Kconfig"
 
+
+source "security/vpnhide/Kconfig"
 endmenu
 

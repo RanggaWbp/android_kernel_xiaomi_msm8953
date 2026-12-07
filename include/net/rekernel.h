@@ -1,40 +1,49 @@
-#ifndef __UAPI_LINUX_RE_KERNEL_H
-#define __UAPI_LINUX_RE_KERNEL_H
+#ifndef _NET_REKERNEL_H
+#define _NET_REKERNEL_H
 
 #include <linux/types.h>
 #include <linux/sched.h>
-#include <linux/cgroup.h>
-#include <linux/freezer.h>
 
-#define MIN_USERAPP_UID     10000
-#define MAX_SYSTEM_UID      2000
-#define RESERVE_ORDER       17
-#define WARN_AHEAD_SPACE    (1 << RESERVE_ORDER)
-#define INTERFACETOKEN_BUFF_SIZE        (140)
-#define PARCEL_OFFSET                   (16) /* sync with the writeInterfaceToken */
-#define LINE_ERROR                      (-1)
-#define LINE_SUCCESS                    (0)
+struct binder_transaction_data;
+struct task_struct;
 
-enum report_type {
-    BINDER,
-    SIGNAL,
-};
-enum binder_type {
-    REPLY,
-    TRANSACTION,
-    OVERFLOW,
-};
+/* Stable UAPI value; older 3.18-4.19 headers may not define TF_UPDATE_TXN. */
+#ifndef REKERNEL_TF_UPDATE_TXN
+#define REKERNEL_TF_UPDATE_TXN	0x40
+#endif
 
-/*
- * Linux 4.9 has no cgroup_task_frozen() (added in 4.17): the equivalent
- * check is cgroup_freezing() (guarded by CONFIG_CGROUP_FREEZER) plus the
- * task's own PF_FROZEN flag.
- */
-static inline bool frozen_task_group(struct task_struct* task) {
-    return (cgroup_freezing(task) || (task->flags & PF_FROZEN));
+#ifdef CONFIG_REKERNEL
+extern void rekernel_binder_transaction(bool reply,
+		pid_t src_pid, struct task_struct *src,
+		pid_t dst_pid, struct task_struct *dst,
+		const struct binder_transaction_data *tr);
+extern void rekernel_binder_alloc_buf(pid_t target_pid,
+		size_t free_async_space, size_t needed_size, int is_async);
+extern void rekernel_signal_report(int sig,
+		struct task_struct *killer, struct task_struct *dst);
+extern bool rekernel_task_frozen(struct task_struct *task);
+#else
+static inline void rekernel_binder_transaction(bool reply,
+		pid_t src_pid, struct task_struct *src,
+		pid_t dst_pid, struct task_struct *dst,
+		const struct binder_transaction_data *tr)
+{
 }
 
-extern void rekernel_report_no_binder_rpc_code(int type, pid_t src_pid, struct task_struct* src, pid_t dst_pid, struct task_struct* dst, bool oneway, char* rpc_name);
-extern void rekernel_report(int reporttype, int type, pid_t src_pid, struct task_struct* src, pid_t dst_pid, struct task_struct* dst, bool oneway, char* rpc_name, __u32 code);
+static inline void rekernel_binder_alloc_buf(pid_t target_pid,
+		size_t free_async_space, size_t needed_size, int is_async)
+{
+}
 
-#endif /* __UAPI_LINUX_RE_KERNEL_H */
+static inline void rekernel_signal_report(int sig,
+		struct task_struct *killer, struct task_struct *dst)
+{
+}
+
+static inline bool rekernel_task_frozen(struct task_struct *task)
+{
+	return false;
+}
+#endif /* CONFIG_REKERNEL */
+
+#endif /* _NET_REKERNEL_H */

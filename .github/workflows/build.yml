@@ -661,6 +661,7 @@ jobs:
             | BakaSU version name | ${{ needs.meta.outputs.bakasu_ver_name }} |
             | Supported Managers | ${{ needs.meta.outputs.bakasu_managers }} |
             | SUSFS | inline hooks, susfs-compatible |
+            | VPNHide | built-in kernel hooks (`CONFIG_VPNHIDE=y`) |
             | Boot image | `${{ needs.meta.outputs.image }}` (DTB appended) |
             | Flasher | AnyKernel3 @ ${{ steps.rel.outputs.ak3_sha }} |
             | Commit | ${{ steps.rel.outputs.sha8 }} |
@@ -702,6 +703,9 @@ jobs:
 
             **Security**
             - Baseband-guard — LSM
+
+            **Privacy**
+            - VPNHide Next — kernel-level, per-UID VPN interface/path/port hiding
 
             **Monitoring**
             - Rekernel — net monitor

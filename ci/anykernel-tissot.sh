@@ -18,7 +18,7 @@ device.name5=
 supported.versions=
 supported.patchlevels=
 supported.vendorpatchlevels=
-kernel. features=Scheduler: BORE, Cambyses, POC-selector|Memory: MGLRU, le9uo, Re-swappiness|I/O: ADIOS (default)|CPUfreq: schedutil (default), Reflex|Net: BBRv3 (default)|Sync: NTSYNC|Zram: lz4 (default), LZ4KDR|Root: BakaSU, SUSFS, NoMount (auto)|Security: Baseband-guard|Monitor: Rekernel|Container: DroidSpaces
+kernel. features=Scheduler: BORE, Cambyses, POC-selector|Memory: MGLRU, le9uo, Re-swappiness|I/O: ADIOS (default)|CPUfreq: schedutil (default), Reflex|Net: BBRv3 (default)|Sync: NTSYNC|Zram: lz4 (default), LZ4KDR|Root: BakaSU, SUSFS, NoMount (auto)|Security: Baseband-guard|Privacy: VPNHide Next (kernel, per-UID VPN hiding)|Monitor: Rekernel|Container: DroidSpaces
 kernel. build_date=
 '; } # end properties
 

@@ -17,11 +17,15 @@
 #include <linux/dirent.h>
 #include <linux/security.h>
 #include <linux/syscalls.h>
-#include <linux/unistd.h>
-#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+#ifdef CONFIG_KSU_SUSFS
 #include <linux/susfs_def.h>
+#endif // #ifdef CONFIG_KSU_SUSFS
+
+#include <linux/unistd.h>
+
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
 extern __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode);
-#endif
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 
 #include <asm/uaccess.h>
 

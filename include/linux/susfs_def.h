@@ -2,6 +2,7 @@
 #define KSU_SUSFS_DEF_H
 
 #include <linux/bits.h>
+#include <linux/bitops.h>
 #include <linux/bitmap.h>
 #include <linux/string.h>
 #include <linux/version.h> // We need check kernel version.
@@ -66,6 +67,12 @@
 #define FUSE_SUPER_MAGIC 0x65735546
 #endif
 
+#define SUSFS_APP_STR_BUF_SIZE 65535
+#define SUSFS_UID_FILTER_MIN_UID 10000
+#define SUSFS_UID_FILTER_MAX_UID 19999
+#define SUSFS_UID_FILTER_UID_NUM (SUSFS_UID_FILTER_MAX_UID - SUSFS_UID_FILTER_MIN_UID + 1)
+#define SUSFS_UID_FILTER_BITMAP_LEN BITS_TO_LONGS(SUSFS_UID_FILTER_UID_NUM)
+
 /*
  * mnt->mnt.mnt_flags => An 'int' primitive storing flag 'VFSMOUNT_MNT_FLAGS_'
  * task_struct->thread_info.flags => storing flag 'TIF_' which is an unsigned long primitive :D
@@ -96,27 +103,11 @@
 #define STATX_SUS_KSTAT 0x10000000U
 #define STATX_SUS_KSTAT_FUSE 0x20000000U
 
-/*****************************************/
-/* getpriority uid filter (bitmap)       */
-/*****************************************/
-/* The uids that are hidden from the apps that abuse the getpriority syscall
- * to find out the existing uids. Only the uids within the app uid range
- * (10000 - 19999) are supported.
- */
-#define SUSFS_PRIORITY_UID_FILTER_MIN_UID 10000
-#define SUSFS_PRIORITY_UID_FILTER_MAX_UID 19999
-#define SUSFS_PRIORITY_UID_FILTER_UID_NUM (SUSFS_PRIORITY_UID_FILTER_MAX_UID - SUSFS_PRIORITY_UID_FILTER_MIN_UID + 1)
-#define SUSFS_PRIORITY_UID_FILTER_BITMAP_LEN BITS_TO_LONGS(SUSFS_PRIORITY_UID_FILTER_UID_NUM)
-#define SUSFS_APP_STR_BUF_SIZE 65535
-
-/*****************************************/
-/* sus_path uid filter (bitmap)          */
-/*****************************************/
-/* The uids of the apps that are denied to see the added sus paths. */
-#define SUSFS_UID_FILTER_MIN_UID 10000
-#define SUSFS_UID_FILTER_MAX_UID 19999
-#define SUSFS_UID_FILTER_UID_NUM (SUSFS_UID_FILTER_MAX_UID - SUSFS_UID_FILTER_MIN_UID + 1)
-#define SUSFS_UID_FILTER_BITMAP_LEN BITS_TO_LONGS(SUSFS_UID_FILTER_UID_NUM)
+/* PRIORITY filter shares the SUSFS_UID_FILTER_* range macros above (upstream v2.4.0 unification). */
+#define SUSFS_PRIORITY_UID_FILTER_MIN_UID SUSFS_UID_FILTER_MIN_UID
+#define SUSFS_PRIORITY_UID_FILTER_MAX_UID SUSFS_UID_FILTER_MAX_UID
+#define SUSFS_PRIORITY_UID_FILTER_UID_NUM SUSFS_UID_FILTER_UID_NUM
+#define SUSFS_PRIORITY_UID_FILTER_BITMAP_LEN SUSFS_UID_FILTER_BITMAP_LEN
 
 static inline bool susfs_starts_with(const char *str, const char *prefix) {
     while (*prefix) {
@@ -148,7 +139,7 @@ typedef const struct qstr *susfs_fname_t;
 #define susfs_fname_arg(f) ((f)->name)
 #else
 typedef const unsigned char *susfs_fname_t;
-#define susfs_fname_len(f) (strlen(f))
+#define susfs_fname_len(f) (strlen((const char *)(f)))
 #define susfs_fname_arg(f) (f)
 #endif
 

@@ -39,6 +39,43 @@ PATCH_VBMETA_FLAG=auto;
 # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
 . tools/ak3-core.sh;
 
+### Flash-time stock/OC pick (release zips carry kernels/{stock,oc})
+## ponytail: getevent only from /system/bin or /sbin or PATH; if the target
+## recovery has none, add a bundled 32-bit ARM getevent/keycheck then.
+## 10s window: VolUp=oc, VolDown/no key within 10s = stock (default).
+pick_variant() {
+local ev="" line sel=stock;
+for ev in /system/bin/getevent /sbin/getevent; do
+[ -x "$ev" ] && break || ev="";
+done;
+[ "$ev" ] || ev=$(command -v getevent 2>/dev/null);
+ui_print " ";
+ui_print " Select kernel variant:";
+ui_print " VOLUME UP   = OC (GPU 825 MHz)";
+ui_print " VOLUME DOWN = stock (GPU 650 MHz, default)";
+if [ "$ev" ]; then
+line=$(timeout 10 "$ev" -lqc 1 2>/dev/null | grep -m1 -E "KEY_VOLUME(UP|DOWN)[[:space:]]+DOWN");
+case "$line" in
+*KEY_VOLUMEUP*)   sel=oc ;;
+*KEY_VOLUMEDOWN*) sel=stock ;;
+esac;
+fi;
+ui_print " Selected: $sel";
+echo "$sel";
+}
+SEL=stock;
+[ -f "$AKHOME/kernels/stock/Image.gz-dtb" ] || [ -f "$AKHOME/kernels/oc/Image.gz-dtb" ] || SEL=single;
+if [ "$SEL" != "single" ]; then
+SEL=$(pick_variant);
+case "$SEL" in
+  oc) SRC="$AKHOME/kernels/oc/Image.gz-dtb" ;;
+  *)  SRC="$AKHOME/kernels/stock/Image.gz-dtb"; SEL=stock ;;
+esac;
+[ -f "$SRC" ] || abort "Selected kernel image missing: $SRC";
+cp -f "$SRC" "$AKHOME/Image.gz-dtb" || abort "Failed to copy selected kernel";
+fi;
+# Keep no other Image* at zip root / $AKHOME besides this Image.gz-dtb.
+
 ### Creator identity + kernel feature banner
 ## Single source of truth for the feature list is the "kernel.features" property
 ## above (pipe separated, one entry per bullet). Add new features there - the
@@ -113,18 +150,19 @@ rest="${rest#*|}";
 if [ "$rest" = "$ksuver" ]; then rest=""; fi;
 ksha="${rest%%|*}";
 
-# Build variant (stock/oc) rides in the first kernel.string field:
-# "tissot-<kver>-<variant>|...". Derive it so the ui_print banner flags
-# an OC build without any hardcoded value in the repo.
+# Build variant (stock/oc) is chosen at flash time by pick_variant; the
+# kernel.string variant field now only carries the treble mode (zip-level).
+# Derive treble mode from it; clocks come from the runtime $SEL pick below.
 v="${kver#tissot-}"; variant="${v#*-}";
+case "$SEL" in
+  oc) variant="OC-${variant}" ;;
+esac;
 
 ui_print " ";
 ui_print "============================================";
 ui_print " TanpaNama Kernel - tissot";
 ui_print "============================================";
 ui_print " Kernel by RanggaWbp";
-ui_print " Source : github.com/RanggaWbp/";
-ui_print "   android_kernel_xiaomi_msm8953";
 ui_print "--------------------------------------------";
 ui_print " Device : tissot (Xiaomi Mi A1)";
 ui_print " Version: $kver";

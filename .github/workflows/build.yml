@@ -152,7 +152,10 @@ jobs:
           BAKASU_MANAGERS="${{ needs.meta.outputs.bakasu_managers }}"
           KVER="${{ needs.meta.outputs.kver }}"
           VARIANT="${{ matrix.variant }}"
-          KERNEL_STRING="tissot-${KVER}-${VARIANT}|BakaSU-SUSFS|${BAKASU_VER}|g${SHA8}"
+          case "$VARIANT" in *treble*) TREBLE=treble ;; *) TREBLE=non-treble ;; esac
+          # Released zips carry kernels/{stock,oc}; kernel.string labels only
+          # the zip-level treble mode (tissot-<kver>-<treble-mode>|...).
+          KERNEL_STRING="tissot-${KVER}-${TREBLE}|BakaSU-SUSFS|${BAKASU_VER}|g${SHA8}"
           {
             echo "sha8=$SHA8"
             echo "build_ts=$BUILD_TS"
@@ -521,62 +524,31 @@ jobs:
           fi
           echo "::notice::WireGuard 1.0.20220627 built-in (driver + zinc crypto linked in vmlinux)"
 
-      - name: Package AnyKernel3 zip
+      # Per-cell job now uploads only its raw Image.gz-dtb; the release job
+      # below repacks the four cells into two zips (kernels/{stock,oc}).
+      - name: Stage per-cell kernel image
         id: pkg
         env:
           IMAGE_NAME: ${{ steps.img.outputs.image }}
-          KERNEL_STRING: ${{ steps.meta.outputs.kernel_string }}
-          BUILD_DATE: ${{ steps.meta.outputs.build_date }}
-          BUILD_TS: ${{ steps.meta.outputs.build_ts }}
-          VARIANT: ${{ matrix.variant }}
-          ZIP_VARIANT: ${{ matrix.variant == 'stock' && 'Non-Treble' || matrix.variant == 'OC' && 'OC-Non-Treble' || matrix.variant == 'treble' && 'Treble' || matrix.variant == 'OC-treble' && 'OC-Treble' || matrix.variant }}
+          SLOT: ${{ matrix.variant == 'stock' && 'stock' || matrix.variant == 'OC' && 'oc' || matrix.variant == 'treble' && 'stock-treble' || matrix.variant == 'OC-treble' && 'oc-treble' || matrix.variant }}
         run: |
           set -eo pipefail
           if [ ! -f "out/arch/arm64/boot/$IMAGE_NAME" ]; then
             echo ":: error::out/arch/arm64/boot/$IMAGE_NAME was not produced"
             exit 1
           fi
-          # install the tissot AnyKernel3 script over the submodule's stock one
-          cp ci/anykernel-tissot.sh anykernel/anykernel.sh
-          # Real build timestamp, injected so the AnyKernel banner never has to
-          # guess. Without this the property stays empty and the script falls
-          # back to the mtime of anykernel.sh inside the zip, which is whatever
-          # the recovery/filesystem happens to report (users saw "2020").
-          sed -i "s#^kernel\. build_date=.*#kernel. build_date=${BUILD_TS}#" anykernel/anykernel.sh
-          if ! grep -qxF "kernel. build_date=${BUILD_TS}" anykernel/anykernel.sh; then
-            echo ":: error::kernel. build_date injection failed"
-            exit 1
-          fi
-          # kernel. string is derived from real sources (kernel + BakaSU submodule), never hardcoded
-          sed -i "s#^kernel. string=.*#kernel. string=${KERNEL_STRING}#" anykernel/anykernel.sh
-          if ! grep -qxF "kernel. string=${KERNEL_STRING}" anykernel/anykernel.sh; then
-            echo ":: error::kernel. string injection failed"
-            exit 1
-          fi
-          # AK3 shadow guard: drop VCS metadata and every other kernel image name AK3's
-          # fixed-order flash loop could pick INSTEAD of the DTB-carrying one (a bare Image
-          # shadows Image.gz-dtb -> DTBLESS boot -> black screen).
-          rm -rf anykernel/.git anykernel/.github \
-            Image Image-dtb Image.gz Image.bz2 Image.lzo Image.lzma Image.xz Image.lz4 kernel
-          cp "out/arch/arm64/boot/$IMAGE_NAME" anykernel/
-          ZIP="tissot-${ZIP_VARIANT}-BakaSU-SUSFS-${BUILD_DATE}-${GITHUB_SHA:0:8}.zip"
-          ( cd anykernel && zip -r9 "../$ZIP" . -x '.git*' > /dev/null )
-          if ! unzip -l "$ZIP" | grep -qE " ${IMAGE_NAME}$"; then
-            echo ":: error::$IMAGE_NAME is not inside $ZIP"
-            exit 1
-          fi
-          if unzip -l "$ZIP" | grep -qE " Image$"; then
-            echo ":: error::a bare Image is inside $ZIP and would shadow $IMAGE_NAME"
-            exit 1
-          fi
-          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
-          unzip -l "$ZIP" | tail -n 3
+          # AK3 shadow guard applies to the final zips in the release job;
+          # here we only stage the raw per-cell image for repacking.
+          mkdir -p staging
+          cp "out/arch/arm64/boot/$IMAGE_NAME" "staging/${SLOT}-${IMAGE_NAME}"
+          echo "image=$SLOT-$IMAGE_NAME" >> "$GITHUB_OUTPUT"
+          ls -lh staging/
 
-      - name: Upload zip artifact
+      - name: Upload per-cell image artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tissot-anykernel-${{ matrix.defconfig }}
-          path: "*.zip" # never out/ - it holds a multi-GB vmlinux
+          name: tissot-image-${{ matrix.defconfig }}
+          path: "staging/*.gz-dtb"
           if-no-files-found: error
           retention-days: 30
 
@@ -589,9 +561,10 @@ jobs:
       BUILD_DATE: ${{ needs.meta.outputs.build_date }}
       BUILD_TS: ${{ needs.meta.outputs.build_ts }}
     steps:
-      - name: Checkout for release metadata
+      - name: Checkout for release packaging
         uses: actions/checkout@v4
         with:
+          submodules: recursive # anykernel template + installer tools
           fetch-depth: 1
 
       - name: Resolve release metadata
@@ -613,21 +586,85 @@ jobs:
           echo "release tag: $TAG"
           echo "built at (UTC): $BUILD_TS"
 
-      - name: Download zip artifacts
+      - name: Download per-cell image artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Repack into two zips (stock/OC chosen at flash time)
+        env:
+          BUILD_TS: ${{ needs.meta.outputs.build_ts }}
+          KVER: ${{ needs.meta.outputs.kver }}
+          BAKASU_VER: ${{ needs.meta.outputs.bakasu_ver }}
+          SHA8: ${{ needs.meta.outputs.sha8 }}
+          IMAGE_NAME: ${{ needs.meta.outputs.image }}
+        run: |
+          set -eo pipefail
+          # Per-cell staging files are "<slot>-<Image.gz-dtb>" with slot in
+          # {stock, oc, stock-treble, oc-treble}; pair them per treble mode.
+          find artifacts -type f -name '*.gz-dtb' | sort
+          for MODE in non-treble treble; do
+            if [ "$MODE" = treble ]; then
+              STOCK_SRC="artifacts/stock-treble-${IMAGE_NAME}"
+              OC_SRC="artifacts/oc-treble-${IMAGE_NAME}"
+              ZIP_VARIANT=Treble
+            else
+              STOCK_SRC="artifacts/stock-${IMAGE_NAME}"
+              OC_SRC="artifacts/oc-${IMAGE_NAME}"
+              ZIP_VARIANT=Non-Treble
+            fi
+            for f in "$STOCK_SRC" "$OC_SRC"; do
+              if [ ! -f "$f" ]; then
+                echo ":: error::missing per-cell image $f"
+                exit 1
+              fi
+            done
+            rm -rf pkgdir
+            mkdir -p pkgdir/kernels/stock pkgdir/kernels/oc
+            cp -a anykernel/. pkgdir/
+            rm -rf pkgdir/.git pkgdir/.github
+            cp ci/anykernel-tissot.sh pkgdir/anykernel.sh
+            # kernel.string labels only the zip-level treble mode; stock/OC
+            # is picked at flash time and printed from the runtime $SEL.
+            KERNEL_STRING="tissot-${KVER}-${MODE}|BakaSU-SUSFS|${BAKASU_VER}|g${SHA8}"
+            sed -i "s#^kernel. string=.*#kernel. string=${KERNEL_STRING}#" pkgdir/anykernel.sh
+            grep -qxF "kernel. string=${KERNEL_STRING}" pkgdir/anykernel.sh || { echo ":: error::kernel.string injection failed ($MODE)"; exit 1; }
+            sed -i "s#^kernel. build_date=.*#kernel. build_date=${BUILD_TS}#" pkgdir/anykernel.sh
+            grep -qxF "kernel. build_date=${BUILD_TS}" pkgdir/anykernel.sh || { echo ":: error::kernel.build_date injection failed ($MODE)"; exit 1; }
+            sh -n pkgdir/anykernel.sh
+            # AK3 shadow guard: no Image* at zip root may shadow the pick.
+            rm -f pkgdir/Image pkgdir/Image-dtb pkgdir/Image.gz pkgdir/Image.bz2 pkgdir/Image.lzo pkgdir/Image.lzma pkgdir/Image.xz pkgdir/Image.lz4 pkgdir/kernel
+            cp "$STOCK_SRC" "pkgdir/kernels/stock/${IMAGE_NAME}"
+            cp "$OC_SRC" "pkgdir/kernels/oc/${IMAGE_NAME}"
+            ZIP="tissot-${ZIP_VARIANT}-BakaSU-SUSFS-${BUILD_DATE}-${SHA8}.zip"
+            ( cd pkgdir && zip -r9 "../artifacts/$ZIP" . -x '.git*' > /dev/null )
+            unzip -l "artifacts/$ZIP" | grep -qE " kernels/stock/${IMAGE_NAME}$" || { echo ":: error::stock image missing in $ZIP"; exit 1; }
+            unzip -l "artifacts/$ZIP" | grep -qE " kernels/oc/${IMAGE_NAME}$" || { echo ":: error::oc image missing in $ZIP"; exit 1; }
+            if unzip -l "artifacts/$ZIP" | grep -qE " ${IMAGE_NAME}$"; then
+              echo ":: error::$IMAGE_NAME at zip root would shadow the flash-time pick in $ZIP"
+              exit 1
+            fi
+            if unzip -l "artifacts/$ZIP" | grep -qE " Image$"; then
+              echo ":: error::a bare Image is inside $ZIP and would shadow the pick"
+              exit 1
+            fi
+            unzip -p "artifacts/$ZIP" anykernel.sh | grep -qF "pick_variant" || { echo ":: error::volume pick missing in $ZIP"; exit 1; }
+            unzip -p "artifacts/$ZIP" anykernel.sh | grep -qF "timeout 10" || { echo ":: error::10s pick window missing in $ZIP"; exit 1; }
+            echo "packed $ZIP"
+            unzip -l "artifacts/$ZIP" | tail -n 3
+          done
 
       - name: Assert zip count
         run: |
           set -eo pipefail
           n="$(find artifacts -maxdepth 1 -type f -name '*.zip' | wc -l)"
           echo "zip count: $n"
-          if [ "$n" -ne 4 ]; then
-            echo ":: error::expected exactly 4 zips, found $n"
+          if [ "$n" -ne 2 ]; then
+            echo ":: error::expected exactly 2 zips, found $n"
             exit 1
           fi
+          find artifacts -maxdepth 1 -type f -name '*.zip' | sort
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -639,18 +676,16 @@ jobs:
           body: |
             ## tissot (Xiaomi Mi A1) — BakaSU + SUSFS
 
-            This release ships four build variants: **stock** (`tissot_defconfig`), **OC** (`tissot-oc_defconfig`), **treble** (`tissot-treble_defconfig`), and **OC treble** (`tissot-oc-treble_defconfig`). Pick treble only if your ROM uses system-as-root; otherwise use the non-treble zip.
+            This release ships **two zips** (Non-Treble / Treble). Each zip carries both the stock and OC kernels; the stock/OC pick happens at flash time with the volume keys (VOLUME UP = OC, VOLUME DOWN = stock). Press VOLUME UP within 10 seconds for OC; VOLUME DOWN or no key within 10 seconds flashes stock by default. Pick the zip that matches your ROM: **Treble** only if your ROM uses system-as-root, otherwise **Non-Treble**.
 
-            **Variant clocks**
+            **Flash-time variant clocks**
 
-            | Variant | GPU (Adreno 506) | Change |
+            | Pick | GPU (Adreno 506) | Change |
             |---|---:|---|
-            | stock | 650 MHz | — |
-            | OC | **825 MHz** | GPU +175 MHz (over-voltage, OC variant) |
-            | treble | 650 MHz | system-as-root, vendor fstab enabled |
-            | OC treble | **825 MHz** | system-as-root + GPU +175 MHz |
+            | VOLUME DOWN / stock (default) | 650 MHz | — |
+            | VOLUME UP / OC | **825 MHz** | GPU +175 MHz (over-voltage) |
 
-            CPU 2016 MHz identical across all four variants (2.208 MHz over-volts low-bin units and boot-loops). OC raises only the GPU behind `CONFIG_TISSOT_OC`; treble only changes the fstab (vendor enabled, system dropped) behind `CONFIG_TISSOT_TREBLE`.
+            CPU 2016 MHz identical across all picks (2.208 MHz over-volts low-bin units and boot-loops). OC raises only the GPU behind `CONFIG_TISSOT_OC`; treble only changes the fstab (vendor enabled, system dropped) behind `CONFIG_TISSOT_TREBLE`.
 
             | | |
             |---|---|
@@ -713,6 +748,6 @@ jobs:
             **Containers**
             - DroidSpaces
 
-            **Flash:** TWRP/OrangeFox or any kernel-flasher app → install the zip. Pick the variant that matches your ROM: **treble** for system-as-root builds, otherwise the **non-treble** zip.
+            **Flash:** TWRP/OrangeFox or any kernel-flasher app → install the zip. Pick the zip that matches your ROM: **Treble** for system-as-root builds, otherwise **Non-Treble**. At flash time, press **VOLUME UP** for OC (GPU 825 MHz) or **VOLUME DOWN** for stock (GPU 650 MHz).
 
             Built by [this CI run](${{ github. server_url }}/${{ github. repository }}/actions/runs/${{ github. run_id }}).

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       variant:
-        description: "Build variant (1 zip per run, artifact only)"
+        description: "Build variant (single-variant zip, artifact only; release 2-zip lives in build.yml)"
         required: true
         default: stock
         type: choice
@@ -154,6 +154,9 @@ jobs:
           BAKASU_MANAGERS="${{ needs.meta.outputs.bakasu_managers }}"
           KVER="${{ needs.meta.outputs.kver }}"
           VARIANT="${{ env.VARIANT }}"
+          case "$VARIANT" in *treble*) TREBLE=treble ;; *) TREBLE=non-treble ;; esac
+          # Single-variant artifact: kernel.string labels the treble mode,
+          # stock/OC is encoded by the picked variant at build time.
           KERNEL_STRING="tissot-${KVER}-${VARIANT}|BakaSU-SUSFS|${BAKASU_VER}|g${SHA8}"
           {
             echo "sha8=$SHA8"
@@ -571,6 +574,17 @@ jobs:
             echo ":: error::a bare Image is inside $ZIP and would shadow $IMAGE_NAME"
             exit 1
           fi
+          # Single-variant zip: the picked image lives at the root; the
+          # flash-time volume pick is release-only (no kernels/ dir here).
+          if unzip -l "$ZIP" | grep -q "kernels/"; then
+            echo ":: error::single-variant zip must not carry kernels/ (release 2-zip only)"
+            exit 1
+          fi
+          if unzip -l "$ZIP" | grep -qE " kernels/(stock|oc)/"; then
+            echo ":: error::unexpected kernels/ layout in single zip"
+            exit 1
+          fi
+          unzip -p "$ZIP" anykernel.sh | grep -qF "pick_variant" || { echo ":: error::pick_variant missing in single zip"; exit 1; }
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
           unzip -l "$ZIP" | tail -n 3
 

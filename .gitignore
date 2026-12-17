@@ -131,3 +131,9 @@ Android.bp
 
 # GitHub Actions workflows (dot-dir, but must be tracked)
 !.github/
+
+# External sources fetched at upstream HEAD by scripts/fetch-external.sh
+# Only the symlinks and the Kconfig/Makefile integration are tracked.
+/NoMount/
+/BakaSU/
+/Baseband-guard/

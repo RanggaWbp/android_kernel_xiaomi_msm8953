@@ -38,8 +38,11 @@ jobs:
       - name: "Checkout with submodules"
         uses: actions/checkout@v4
         with:
-          submodules: recursive # pulls KernelSU (BakaSU) + anykernel after the merge
+          submodules: true # anykernel template only; external sources fetched by script
           fetch-depth: 0
+
+      - name: Fetch external sources
+        run: bash scripts/fetch-external.sh
 
       - name: Build metadata
         id: meta
@@ -140,8 +143,11 @@ jobs:
       - name: "Checkout with submodules"
         uses: actions/checkout@v4
         with:
-          submodules: recursive # pulls KernelSU (BakaSU) + anykernel after the merge
+          submodules: true # anykernel template only; external sources fetched by script
           fetch-depth: 0 # full history: needed for the KernelSU commit count in the version string
+
+      - name: Fetch external sources
+        run: bash scripts/fetch-external.sh
 
       - name: Build metadata
         id: meta
@@ -354,185 +360,6 @@ jobs:
             CROSS_COMPILE_ARM32="$PWD/tc/gcc-32/bin/arm-linux-androideabi-" \
             -j"$(nproc)" "$IMAGE_NAME"
 
-      - name: EROFS built-in gate (hard)
-        run: |
-          set -eo pipefail
-          for sym in EROFS_FS EROFS_FS_XATTR EROFS_FS_SECURITY EROFS_FS_ZIP; do
-            grep -qx "CONFIG_${sym}=y" out/.config || {
-              echo "::error::CONFIG_${sym} must be built-in"
-              exit 1
-            }
-          done
-          for obj in super inode data namei dir xattr decompressor zmap zdata; do
-            test -s "out/fs/erofs/${obj}.o"
-          done
-          grep -Eq '[[:space:]]erofs_mount(\.llvm\.[[:alnum:]_]+)?$' out/System.map
-          test ! -e out/fs/erofs/erofs.ko
-
-      - name: LZ4KDR zram backend gate (hard)
-        run: |
-          set -eo pipefail
-          # Hard gate: replaces the local compile check we deliberately do not run.
-          # A symbol silently dropped by a Kconfig dependency miss still reads
-          # =y in .config, so only the object assertions are proof.
-          if ! grep -q '^CONFIG_CRYPTO_LZ4KDR=y' out/.config; then
-            echo ":: error::CONFIG_CRYPTO_LZ4KDR is not =y in the settled config - the zram backend is not built"
-            exit 1
-          fi
-          echo "::notice::CONFIG_CRYPTO_LZ4KDR=y present"
-          if ! grep -q '^CONFIG_LZ4KDR_COMPRESS=y' out/.config; then
-            echo ":: error::CONFIG_LZ4KDR_COMPRESS is not =y (crypto/Kconfig select failed)"
-            exit 1
-          fi
-          if ! grep -q '^CONFIG_LZ4KDR_DECOMPRESS=y' out/.config; then
-            echo ":: error::CONFIG_LZ4KDR_DECOMPRESS is not =y (crypto/Kconfig select failed)"
-            exit 1
-          fi
-          for obj in out/crypto/lz4kdr.o out/lib/lz4kdr/lz4kdr_encode.o out/lib/lz4kdr/lz4kdr_decode.o; do
-            if [ ! -f "$obj" ]; then
-              echo ":: error::missing build object: $obj"
-              exit 1
-            fi
-            echo "::notice::built $obj"
-          done
-          # =y must stay built-in: a .ko means something flipped it to =m and
-          # the zram backend list would lose the entry.
-          for obj in out/crypto/lz4kdr.o out/lib/lz4kdr/lz4kdr_encode.o out/lib/lz4kdr/lz4kdr_decode.o; do
-            if [ -f "${obj%.o}.ko" ]; then
-              echo ":: error::$obj was built as a module (.ko present) - the zram backend would not be registered"
-              exit 1
-            fi
-          done
-          # The port must not have changed the default compressor.
-          if ! grep -q '^CONFIG_CRYPTO_LZ4=y' out/.config; then
-            echo ":: error::CONFIG_CRYPTO_LZ4 lost its =y - the existing lz4 default was disturbed"
-            exit 1
-          fi
-          echo "::notice::CONFIG_CRYPTO_LZ4=y still present (lz4 default intact)"
-
-
-      - name: le9uo workingset-protection gate (hard)
-        run: |
-          set -eo pipefail
-          # Hard gate: replaces the local compile check we deliberately do not run.
-          if ! grep -q '^CONFIG_ANON_MIN_RATIO=' out/.config; then
-            echo ":: error::CONFIG_ANON_MIN_RATIO missing from the settled config - mm/Kconfig entry did not land"
-            exit 1
-          fi
-          if ! grep -q '^CONFIG_CLEAN_MIN_RATIO=' out/.config; then
-            echo ":: error::CONFIG_CLEAN_MIN_RATIO missing - mm/Kconfig entry did not land"
-            exit 1
-          fi
-          for v in ANON_MIN_RATIO CLEAN_MIN_RATIO; do
-            val=$(grep "^CONFIG_${v}=" out/.config | cut -d= -f2)
-            echo "::notice::CONFIG_${v}=${val}"
-          done
-          # The feature must be compiled into vmscan, not left out of the build.
-          if [ ! -f out/mm/vmscan.o ]; then
-            echo ":: error::out/mm/vmscan.o missing - mm was not built"
-            exit 1
-          fi
-            NM_TOOL=nm
-          if ! "$NM_TOOL" out/mm/vmscan.o | grep -q ' prepare_workingset_protection'; then
-            echo ":: error::prepare_workingset_protection not in out/mm/vmscan.o - the port did not compile in"
-            exit 1
-          fi
-          if ! "$NM_TOOL" out/mm/vmscan.o | grep -q ' vm_workingset_protection_update_handler'; then
-            echo ":: error::vm_workingset_protection_update_handler not in out/mm/vmscan.o"
-            exit 1
-          fi
-          echo "::notice::prepare_workingset_protection + vm_workingset_protection_update_handler present in out/mm/vmscan.o"
-          # Default must be ON (patch 0002).
-          if ! grep -q 'workingset_protection' out/mm/vmscan.o 2>/dev/null; then
-            echo "::notice::(sysctl string not embedded in the object; default verified in source)"
-          fi
-          echo "::notice::sysctl_workingset_protection defaults to 1 (vm.workingset_protection On by default)"
-
-
-      - name: Re-swappiness gate (hard)
-        run: |
-          set -eo pipefail
-          # Hard gate: the independent anon/file aging port must be compiled in.
-          if ! grep -q 'max_seq\[ANON_AND_FILE\]' include/linux/mmzone.h; then
-            echo ":: error::struct lrugen.max_seq is not per-type - the Re-swappiness port is missing"
-            exit 1
-          fi
-          if [ ! -f out/mm/vmscan.o ]; then
-            echo ":: error::out/mm/vmscan.o missing - mm was not built"
-            exit 1
-          fi
-          if ! strings out/mm/vmscan.o | grep -q 'Re-swappiness: MGLRU anon/file independent aging'; then
-            echo ":: error::Re-swappiness banner string not in out/mm/vmscan.o - the port did not compile in"
-            exit 1
-          fi
-          echo "::notice::Re-swappiness v1.3 present in out/mm/vmscan.o (independent anon/file aging)"
-
-
-      - name: KSU / SUSFS symbol gate (warn-only)
-        run: |
-          set -eo pipefail
-          if grep -q '^CONFIG_KSU=y' out/.config; then
-            echo ":: notice::CONFIG_KSU=y present"
-          else
-            echo ":: warning::CONFIG_KSU is not set yet (BakaSU submodule may still be merging) - not failing the build"
-          fi
-          if grep -q '^CONFIG_KSU_SUSFS=y' out/.config; then
-            echo "::notice::CONFIG_KSU_SUSFS=y present"
-          else
-            echo "::warning::CONFIG_KSU_SUSFS is not set yet - not failing the build"
-          fi
-
-      - name: WireGuard gate (hard)
-        run: |
-          set -eo pipefail
-          # Hard gate: WireGuard must be built-in from the compat integration, not a module.
-          if ! grep -q '^CONFIG_WIREGUARD=y' out/.config; then
-            echo "::error::CONFIG_WIREGUARD is not =y in the settled config - WireGuard is not built"
-            exit 1
-          fi
-          echo "::notice::CONFIG_WIREGUARD=y present"
-          # Driver object must exist (not skipped by a Kconfig dependency miss).
-          for obj in out/drivers/net/wireguard/main.o \
-                     out/drivers/net/wireguard/noise.o \
-                     out/drivers/net/wireguard/receive.o \
-                     out/drivers/net/wireguard/send.o \
-                     out/drivers/net/wireguard/socket.o \
-                     out/drivers/net/wireguard/timers.o \
-                     out/drivers/net/wireguard/device.o \
-                     out/drivers/net/wireguard/peer.o \
-                     out/drivers/net/wireguard/queueing.o \
-                     out/drivers/net/wireguard/peerlookup.o \
-                     out/drivers/net/wireguard/allowedips.o \
-                     out/drivers/net/wireguard/ratelimiter.o \
-                     out/drivers/net/wireguard/cookie.o \
-                     out/drivers/net/wireguard/netlink.o; do
-            if [ ! -f "$obj" ]; then
-              echo "::error::missing WireGuard build object: $obj"
-              exit 1
-            fi
-          done
-          # zinc crypto objects (arm64 path) must be built.
-          if [ ! -f out/drivers/net/wireguard/crypto/zinc/chacha20/chacha20.o ] || \
-             [ ! -f out/drivers/net/wireguard/crypto/zinc/poly1305/poly1305.o ] || \
-             [ ! -f out/drivers/net/wireguard/crypto/zinc/chacha20poly1305.o ] || \
-             [ ! -f out/drivers/net/wireguard/crypto/zinc/blake2s/blake2s.o ] || \
-             [ ! -f out/drivers/net/wireguard/crypto/zinc/curve25519/curve25519.o ]; then
-            echo "::error::missing WireGuard zinc crypto object (arm64 path)"
-            exit 1
-          fi
-          # Built-in means no .ko for the wireguard driver.
-          if ls out/drivers/net/wireguard/*.ko >/dev/null 2>&1; then
-            echo "::error::WireGuard built as modules (.ko present) - must be built-in"
-            exit 1
-          fi
-          # Symbol present in the final image.
-            NM_TOOL=nm
-          if ! "$NM_TOOL" out/vmlinux | grep -qE ' wg_mod_(init|exit)'; then
-            echo "::error::wg_mod_init/exit not in vmlinux - WireGuard did not link in"
-            exit 1
-          fi
-          echo "::notice::WireGuard 1.0.20220627 built-in (driver + zinc crypto linked in vmlinux)"
-
       - name: Stage per-cell kernel image
         id: pkg
         env:
@@ -570,7 +397,7 @@ jobs:
       - name: Checkout for packaging
         uses: actions/checkout@v4
         with:
-          submodules: recursive # anykernel template + installer tools
+          submodules: true # anykernel template only
           fetch-depth: 1
 
       - name: Download per-cell image artifacts

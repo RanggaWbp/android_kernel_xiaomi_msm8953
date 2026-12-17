@@ -1,14 +1,3 @@
-[submodule "KernelSU"]
-	path = drivers/KernelSU
-	url = https://github.com/Baka-SU/BakaSU.git
-	branch = main
 [submodule "anykernel"]
 	path = anykernel
 	url = https://github.com/osm0sis/AnyKernel3.git
-[submodule "nomount"]
-	path = drivers/nomount
-	url = https://github.com/maxsteeel/nomount
-	branch = master
-[submodule "Baseband-guard"]
-	path = Baseband-guard
-	url = https://github.com/vc-teahouse/Baseband-guard.git

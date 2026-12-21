@@ -6,9 +6,7 @@
 #include <linux/bitmap.h>
 #include <linux/string.h>
 #include <linux/version.h> // We need check kernel version.
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)
 #include <linux/cred.h>
-#endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 7, 0)
 #define d_in_lookup(dentry) (0)
@@ -76,7 +74,7 @@
 /*
  * mnt->mnt.mnt_flags => An 'int' primitive storing flag 'VFSMOUNT_MNT_FLAGS_'
  * task_struct->thread_info.flags => storing flag 'TIF_' which is an unsigned long primitive :D
- * inode->i_state => A 'unsigned long' type storing flag 'AS_FLAGS_', bit 1 to 31 is not usable since 6.12
+ * inode->i_state => An 'unsigned long' primitive storing flag 'AS_FLAGS_', bit 1 to 31 is not usable since 6.12
  * nd->state => storing flag 'ND_STATE_'
  * nd->flags => storing flag 'ND_FLAGS_'
  * statx request_mark => storing flag 'STATX_'
@@ -102,12 +100,6 @@
 
 #define STATX_SUS_KSTAT 0x10000000U
 #define STATX_SUS_KSTAT_FUSE 0x20000000U
-
-/* PRIORITY filter shares the SUSFS_UID_FILTER_* range macros above (upstream v2.4.0 unification). */
-#define SUSFS_PRIORITY_UID_FILTER_MIN_UID SUSFS_UID_FILTER_MIN_UID
-#define SUSFS_PRIORITY_UID_FILTER_MAX_UID SUSFS_UID_FILTER_MAX_UID
-#define SUSFS_PRIORITY_UID_FILTER_UID_NUM SUSFS_UID_FILTER_UID_NUM
-#define SUSFS_PRIORITY_UID_FILTER_BITMAP_LEN SUSFS_UID_FILTER_BITMAP_LEN
 
 static inline bool susfs_starts_with(const char *str, const char *prefix) {
     while (*prefix) {

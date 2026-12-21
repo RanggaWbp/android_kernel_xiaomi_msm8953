@@ -16,12 +16,6 @@
 #define SUSFS_VARIANT "GKI"
 #endif
 
-/*********/
-/* MACRO */
-/*********/
-/* ponytail: getname_safe/putname_safe helpers REMOVED per upstream v2.4.0;
- * no caller in tree (verified). Re-add only if a caller appears. */
-
 /********/
 /* ENUM */
 /********/

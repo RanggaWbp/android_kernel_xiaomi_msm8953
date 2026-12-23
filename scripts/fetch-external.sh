@@ -34,7 +34,7 @@ ensure_link() { # <target> <link>
 
 sync NoMount        https://github.com/maxsteeel/nomount
 sync Baseband-guard https://github.com/vc-teahouse/Baseband-guard
-sync BakaSU         https://github.com/Baka-SU/BakaSU
+sync BakaSU         https://github.com/RanggaWbp/BakaSU-MultiManager
 
 # msm8953 build integration uses these paths; the external sources live at
 # the repository root and are reached through tracked symlinks.

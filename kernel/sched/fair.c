@@ -8430,12 +8430,6 @@ enum group_type {
 
 #define LBF_ALL_PINNED	0x01
 #define LBF_NEED_BREAK	0x02
-/* This balance operation has detached at least one task. Sticky across the
- * more_balance retries, so it reflects the whole operation, not one scan. */
-#define LBF_MOVED		0x20
-/* sched_balance_rq() redirected this operation from a CPU the tasks could not
- * run on to another CPU of the same group (LBF_DST_PINNED -> new_dst_cpu). */
-#define LBF_DST_REDIRECTED	0x40
 #define LBF_DST_PINNED  0x04
 #define LBF_SOME_PINNED	0x08
 #define LBF_BIG_TASK_ACTIVE_BALANCE 0x80
@@ -8722,109 +8716,9 @@ static const unsigned int sched_nr_migrate_break = 32;
  *
  * Returns number of detached tasks if successful and 0 otherwise.
  */
-#define SCHED_CAMBYSES_AUTHOR	"Masahito Suzuki"
-#define SCHED_CAMBYSES_PROGNAME	"Cambyses CFS Load Balancer modification"
-#define SCHED_CAMBYSES_VERSION	"0.7.2"
-
-static int __init sched_cambyses_init(void)
-{
-	printk(KERN_INFO "%s %s by %s\n",
-		SCHED_CAMBYSES_PROGNAME, SCHED_CAMBYSES_VERSION,
-		SCHED_CAMBYSES_AUTHOR);
-
-	return 0;
-}
-late_initcall(sched_cambyses_init);
-
-/*
- * The cheapest candidate a scan passed over because it did not fit the
- * remaining imbalance budget.  If the scan ends up taking nothing at all,
- * detach_tasks() concedes to this one so the balance still makes progress.
- *
- * Scoped to a single detach_tasks() call on purpose: the rq lock is dropped
- * between the caller's more_balance retries, so a task remembered across them
- * could be gone by the time it is used.
- */
-struct lb_concession {
-	struct task_struct	*p;
-	unsigned long		cost;
-};
-
-/*
- * Whether this balance operation concedes to the cheapest candidate.
- *
- * Only a balance pulling into an idle CPU does: handing it work is a win even
- * when the task overshoots, as long as the overshoot still shrinks the
- * imbalance (see lb_cost_fits()), so conceding on the first scan that admits
- * nothing is worth it.  A busy destination gains nothing from an overshoot but
- * can flip the imbalance and bounce the task back, so it keeps the upstream
- * relaxation.
- *
- * Decided from env->idle, which is fixed for the whole operation, rather than
- * idle_cpu(env->dst_cpu), which a wakeup can change between candidates and so
- * split one scan across both rules.  detach_tasks() needs no matching test:
- * the concession is only ever recorded when this returns true.
- *
- * Not after a redirect.  When the tasks cannot run on the idle CPU that asked
- * for them, sched_balance_rq() retries towards another CPU of its group, but
- * env->idle still describes the CPU that asked.  The new destination is
- * normally busy, so an overshoot there is exactly what the idle-only rule
- * exists to prevent.
- */
-static inline bool lb_concede_cheapest(struct lb_env *env)
-{
-	return sched_feat(LB_CONCEDE_CHEAPEST) && env->idle != CPU_NOT_IDLE &&
-	       !(env->flags & LBF_DST_REDIRECTED);
-}
-
-/*
- * Does moving @p, costing @cost, fit the remaining imbalance budget?
- *
- * With LB_CONCEDE_CHEAPEST the comparison is direct and the smallest overshoot
- * seen so far is noted.  The 4.9 tree has no shr_bound()/nr_balance_failed
- * relaxation to drop (that arrived later); what it does have is the big-task
- * guard below, which is the only thing that can keep an over-budget task from
- * ever moving, since this tree's active-balance escalation is for migrate_task
- * only.  So the concession is what guarantees progress here.
- *
- * With the feature off this is a plain "cost <= imbalance" test and no
- * overshoot is remembered.
- *
- * An overshoot is noted only if moving it still shrinks the imbalance:
- * moving @cost against an imbalance I leaves |I - cost|, which is smaller
- * than I only while cost < 2 * I.  This also rules out a bounce.  The move
- * leaves the reverse direction an imbalance of cost - I, and pulling the
- * same task back would need cost < 2 * (cost - I), that is cost > 2 * I.
- */
-static bool lb_cost_fits(struct lb_env *env, struct lb_concession *concession,
-			 struct task_struct *p, unsigned long cost)
-{
-	if (!lb_concede_cheapest(env))
-		return cost <= env->imbalance;
-
-	if (cost <= env->imbalance)
-		return true;
-
-	/*
-	 * cost < 2 * imbalance, written so it cannot overflow.  imbalance is
-	 * positive here (detach_tasks() stops once it is not) and cost
-	 * exceeds it, so the subtraction cannot wrap.
-	 */
-	if (cost - env->imbalance >= env->imbalance)
-		return false;
-
-	if (!concession->p || cost < concession->cost) {
-		concession->p = p;
-		concession->cost = cost;
-	}
-
-	return false;
-}
-
 static int detach_tasks(struct lb_env *env)
 {
 	struct list_head *tasks = &env->src_rq->cfs_tasks;
-	struct lb_concession concession = { NULL, 0 };
 	struct task_struct *p;
 	unsigned long load;
 	int detached = 0;
@@ -8888,21 +8782,14 @@ redo:
 		 * there is situation to ignore big task, it is needed
 		 * to skip the task load bigger than 2*imbalance.
 		 */
-		/*
-		 * Make sure that we don't migrate too much load.  The 4.9 tree halves
-		 * the cost before comparing; keep that, but go through
-		 * lb_cost_fits() so LB_CONCEDE_CHEAPEST can remember the cheapest
-		 * overshoot for the concession below.
-		 */
 		if (((cpu_rq(env->src_cpu)->nr_running > 2) ||
 			(env->flags & LBF_IGNORE_BIG_TASKS)) &&
-			!lb_cost_fits(env, &concession, p, load / 2))
+			((load / 2) > env->imbalance))
 			goto next;
 
 		detach_task(p, env);
 		list_add(&p->se.group_node, &env->tasks);
 
-		env->flags |= LBF_MOVED;
 		detached++;
 		env->imbalance -= load;
 
@@ -8935,34 +8822,6 @@ next:
 				LBF_IGNORE_PREFERRED_CLUSTER_TASKS);
 		env->loop = orig_loop;
 		goto redo;
-	}
-
-	/*
-	 * Nothing fit the budget and nothing has moved yet, so concede to the
-	 * smallest overshoot the scan found rather than leave the imbalance
-	 * standing.
-	 *
-	 * Placed AFTER the redo check above on purpose: when the IGNORE_* flags
-	 * are still set this tree retries the whole scan without the big-task
-	 * filter, and conceding first would make detached non-zero and cancel
-	 * that retry.
-	 *
-	 * LBF_MOVED is sticky across the caller's more_balance retries, so this
-	 * fires at most once per balance operation.  concession->p is still on
-	 * cfs_tasks - every remembered candidate was skipped via goto next,
-	 * which only rotates it - and it already passed can_migrate_task(),
-	 * because lb_cost_fits() runs after that check.
-	 *
-	 * concession->cost is the halved load the guard compared against, so it
-	 * is what gets subtracted here; the normal path subtracts the full load.
-	 */
-	if (concession.p && !(env->flags & LBF_MOVED)) {
-		detach_task(concession.p, env);
-		list_add(&concession.p->se.group_node, &env->tasks);
-
-		env->imbalance -= concession.cost;
-		env->flags |= LBF_MOVED;
-		detached++;
 	}
 
 	/*
@@ -10538,7 +10397,6 @@ more_balance:
 			env.dst_rq	 = cpu_rq(env.new_dst_cpu);
 			env.dst_cpu	 = env.new_dst_cpu;
 			env.flags	&= ~LBF_DST_PINNED;
-			env.flags	|= LBF_DST_REDIRECTED;
 			env.loop	 = 0;
 			env.loop_break	 = sched_nr_migrate_break;
 

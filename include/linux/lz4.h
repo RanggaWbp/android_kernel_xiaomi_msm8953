@@ -662,4 +662,10 @@ int lz4_decompress_unknownoutputsize(const unsigned char *src, size_t src_len,
 int lz4_decompress(const unsigned char *src, size_t *src_len,
 		   unsigned char *dst, size_t actual_dst_len);
 
+/* Compatibility with modern EROFS in-place decompression checks. */
+#ifndef LZ4_DISTANCE_MAX	/* history window size; can be user-defined at compile time */
+#define LZ4_DISTANCE_MAX 65535	/* set to maximum value by default */
+#endif
+#define LZ4_DECOMPRESS_INPLACE_MARGIN(compressedSize)          (((compressedSize) >> 8) + 32)
+
 #endif

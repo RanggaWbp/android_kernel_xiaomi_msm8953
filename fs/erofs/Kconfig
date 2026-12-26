@@ -74,4 +74,10 @@ config EROFS_FS_ZIP
 	help
 	  Enable fixed-sized output compression for EROFS.
 
+	  This 4.9 backport supports LZ4 decompression only.  Optional 6.18
+	  compressors and features (LZMA, DEFLATE, ZSTD, ondemand/fscache,
+	  file-backed images, per-CPU kthreads and crypto acceleration) are
+	  intentionally not exposed here because the required 4.9 kernel
+	  infrastructure is unavailable.
+
 	  If you don't want to enable compression feature, say N.

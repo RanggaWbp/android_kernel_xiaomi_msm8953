@@ -6,23 +6,9 @@
 #include "internal.h"
 #include <linux/pagevec.h>
 
-struct page *erofs_allocpage(struct list_head *pool, gfp_t gfp)
-{
-	struct page *page;
-
-	if (!list_empty(pool)) {
-		page = lru_to_page(pool);
-		DBG_BUGON(page_ref_count(page) != 1);
-		list_del(&page->lru);
-	} else {
-		page = alloc_page(gfp);
-	}
-	return page;
-}
-
 #ifdef CONFIG_EROFS_FS_ZIP
 /* global shrink count (for all mounted EROFS instances) */
-static atomic_long_t erofs_global_shrink_cnt;
+atomic_long_t erofs_global_shrink_cnt;
 
 #define __erofs_workgroup_get(grp)	atomic_inc(&(grp)->refcount)
 #define __erofs_workgroup_put(grp)	atomic_dec(&(grp)->refcount)
@@ -190,6 +176,13 @@ repeat:
 	if (i && nr_shrink)
 		goto repeat;
 	return freed;
+}
+
+/* Modern decompressor/sysfs entry, backed by the 4.9 workgroup shrinker. */
+unsigned long z_erofs_shrink_scan(struct erofs_sb_info *sbi,
+				   unsigned long nr_shrink)
+{
+	return erofs_shrink_workstation(sbi, nr_shrink);
 }
 
 /* protected by 'erofs_sb_list_lock' */

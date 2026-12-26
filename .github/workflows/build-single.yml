@@ -82,6 +82,10 @@ jobs:
                 BAKASU_VER_NAME="${BAKASU_VER_NAME//%KSU_VERSION%/$BAKASU_VER_CODE}"
               fi
               MGR="$(sed -n 's/^\$(info -- Supported Managers: \(.*\))$/\1/p' "$KBUILD" | head -n1)"
+              if [ -f drivers/KernelSU/kernel/manager/manager_sign.h ]; then
+                MGR_NAMES="$(sed -n 's/^[[:space:]]*X("\([^"]*\)".*/\1/p' drivers/KernelSU/kernel/manager/manager_sign.h | paste -sd, - | sed 's/,/, /g')"
+                MGR="${MGR//\$(KSU_MANAGER_NAMES)/$MGR_NAMES}"
+              fi
               MGR="$(printf '%s' "$MGR" | sed 's/[[:space:]]*$//')"
               if [ -n "$MGR" ]; then BAKASU_MANAGERS="$MGR"; fi
             fi
@@ -151,6 +155,8 @@ jobs:
 
       - name: Build metadata
         id: meta
+        env:
+          BAKASU_MANAGERS: ${{ needs.meta.outputs.bakasu_managers }}
         run: |
           set -eo pipefail
           # All shared metadata comes from the separate meta job; here we
@@ -164,7 +170,6 @@ jobs:
           BAKASU_VER="${{ needs.meta.outputs.bakasu_ver }}"
           BAKASU_VER_CODE="${{ needs.meta.outputs.bakasu_ver_code }}"
           BAKASU_VER_NAME="${{ needs.meta.outputs.bakasu_ver_name }}"
-          BAKASU_MANAGERS="${{ needs.meta.outputs.bakasu_managers }}"
           KVER="${{ needs.meta.outputs.kver }}"
           VARIANT="${{ matrix.variant }}"
           case "$VARIANT" in *treble*) TREBLE=treble ;; *) TREBLE=non-treble ;; esac

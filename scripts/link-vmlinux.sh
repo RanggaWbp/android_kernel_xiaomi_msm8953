@@ -110,16 +110,7 @@ modpost_link()
 		info LD vmlinux.o
 	fi
 
-	if [ -n "${CONFIG_THINLTO}" ]; then
-		# Generate order before LLVM merges compilation units.
-		${PERL:-perl} "${srctree}/scripts/generate_initcall_order.pl" \
-			${KBUILD_VMLINUX_INIT} ${KBUILD_VMLINUX_MAIN} > .tmp_lto.lds
-		# modversions writes a separate CRC script; order must stay intact.
-		local versions="$(modversions)"
-		${LD} ${LDFLAGS} -r -o ${1} -T .tmp_lto.lds ${versions} ${objects}
-	else
 	${LD} ${LDFLAGS} -r -o ${1} $(modversions) ${objects}
-	fi
 }
 
 # If CONFIG_LTO_CLANG is selected, we postpone running recordmcount until
@@ -262,7 +253,6 @@ cleanup()
 	rm -f .tmp_kallsyms*
 	rm -f .tmp_version
 	rm -f .tmp_symversions
-	rm -f .tmp_lto.lds
 	rm -f .tmp_vmlinux*
 	rm -f built-in.o
 	rm -f System.map

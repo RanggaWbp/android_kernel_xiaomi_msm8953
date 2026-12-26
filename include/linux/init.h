@@ -175,39 +175,9 @@ extern bool initcall_debug;
  * as KEEP() in the linker script.
  */
 
-#ifdef CONFIG_THINLTO
-  /*
-   * With ThinLTO, the compiler doesn't necessarily obey link order for
-   * initcalls, and static symbol names can collide across translation
-   * units. Give every initcall a unique ID that includes the module name
-   * and put it in its own section; scripts/generate_initcall_order.pl
-   * generates a linker script that restores the link order.
-   *
-   * Format: <modname>__<counter>_<line>_<fn>
-   */
-  #define __initcall_id(fn)					\
-	__PASTE(__KBUILD_MODNAME,				\
-	__PASTE(__,						\
-	__PASTE(__COUNTER__,					\
-	__PASTE(_,						\
-	__PASTE(__LINE__,					\
-	__PASTE(_, fn))))))
-
-  #define ___lto_initcall(iid, fn, id, __sec) \
-	static initcall_t __initcall__##iid##id __used \
-		__attribute__((__section__( #__sec ".init.." #iid ))) = fn;
-  #define __lto_initcall(iid, fn, id, __sec) \
-	___lto_initcall(iid, fn, id, __sec)
-
-  #define ___define_initcall(fn, id, __sec) \
-	__lto_initcall(__initcall_id(fn), fn, id, __sec)
-#define __define_initcall(fn, id) ___define_initcall(fn, id, .initcall##id)
-#else
 #define __define_initcall(fn, id) \
 	static initcall_t __initcall_name(fn, id) __used \
 	__attribute__((__section__(".initcall" #id ".init"))) = fn;
-
-#endif
 
 /*
  * Early initcalls run before initializing SMP.
@@ -246,10 +216,6 @@ extern bool initcall_debug;
 #define __exitcall(fn)						\
 	static exitcall_t __exitcall_##fn __exit_call = fn
 
-#ifdef CONFIG_THINLTO
-#define console_initcall(fn) ___define_initcall(fn, con, .con_initcall)
-#define security_initcall(fn) ___define_initcall(fn, security, .security_initcall)
-#else
 #define console_initcall(fn)					\
 	static initcall_t __initcall_##fn			\
 	__used __section(.con_initcall.init) = fn
@@ -257,8 +223,6 @@ extern bool initcall_debug;
 #define security_initcall(fn)					\
 	static initcall_t __initcall_##fn			\
 	__used __section(.security_initcall.init) = fn
-
-#endif
 
 struct obs_kernel_param {
 	const char *str;

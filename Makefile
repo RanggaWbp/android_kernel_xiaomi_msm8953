@@ -686,12 +686,13 @@ export CFLAGS_GCOV CFLAGS_KCOV
 # ar/cc/ld-* macros return correct values.
 ifdef CONFIG_LTO_CLANG
 ifdef CONFIG_THINLTO
-# ThinLTO uses LLVM's native linker and tools; CI passes absolute tool paths.
-ifneq ($(ld-name),lld)
-$(error CONFIG_THINLTO requires LD=ld.lld)
-endif
-LLVM_AR := $(AR)
-LLVM_DIS ?= llvm-dis
+# ThinLTO links with LLD directly (no GNU gold / LLVMgold plug-in).
+# Keep the final vmlinux link on GNU ld, matching the known-good sdm845 build.
+LDFINAL_vmlinux := $(CROSS_COMPILE)ld
+LD := ld.lld
+LDFLAGS += --thinlto-cache-dir=$(objtree)/.thinlto-cache
+LLVM_AR := llvm-ar
+LLVM_DIS := llvm-dis
 else
 # use GNU gold with LLVMgold for LTO linking, and LD for vmlinux_link
 LDFINAL_vmlinux := $(LD)
@@ -728,7 +729,6 @@ endif
 ifdef CONFIG_LTO_CLANG
 ifdef CONFIG_THINLTO
 lto-clang-flags	:= -flto=thin -fsplit-lto-unit -fvisibility=default
-KBUILD_LDFLAGS_MODULE += -T $(srctree)/scripts/module-lto.lds
 # Same ThinLTO import instruction limit as upstream 6.18.
 LDFLAGS		+= -mllvm -import-instr-limit=5
 else
@@ -742,10 +742,9 @@ endif
 
 ifdef CONFIG_LTO
 lto-flags	:= $(lto-clang-flags)
-KBUILD_CFLAGS	+= -fno-lto $(lto-flags)
-KBUILD_AFLAGS	+= -fno-lto
+KBUILD_CFLAGS	+= $(lto-flags)
 
-DISABLE_LTO	= $(DISABLE_LTO_CLANG)
+DISABLE_LTO	:= $(DISABLE_LTO_CLANG)
 export DISABLE_LTO
 
 # LDFINAL_vmlinux and LDFLAGS_FINAL_vmlinux can be set to override

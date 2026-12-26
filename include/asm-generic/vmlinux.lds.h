@@ -714,12 +714,12 @@
 
 #define INIT_CALLS_LEVEL(level)						\
 		VMLINUX_SYMBOL(__initcall##level##_start) = .;		\
-		KEEP(*(.initcall##level##.init*))			\
-		KEEP(*(.initcall##level##s.init*))			\
+		KEEP(*(.initcall##level##.init))			\
+		KEEP(*(.initcall##level##s.init))			\
 
-#define INIT_CALLS							\
+#define INIT_CALLS								\
 		VMLINUX_SYMBOL(__initcall_start) = .;			\
-		KEEP(*(.initcallearly.init*))				\
+		KEEP(*(.initcallearly.init))				\
 		INIT_CALLS_LEVEL(0)					\
 		INIT_CALLS_LEVEL(1)					\
 		INIT_CALLS_LEVEL(2)					\

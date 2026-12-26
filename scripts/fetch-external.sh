@@ -36,6 +36,14 @@ sync NoMount        https://github.com/maxsteeel/nomount
 sync Baseband-guard https://github.com/vc-teahouse/Baseband-guard
 sync BakaSU         https://github.com/RanggaWbp/BakaSU-MultiManager
 
+# ponytail: BakaSU HEAD's multi-manager $(shell ...) line has a bare '(' inside
+# the sed regex, which GNU make rejects as an unterminated function call. Match
+# X(" with X." so sed still extracts the names but make sees balanced parens.
+# Remove once upstream fixes the regex.
+if [ -f BakaSU/kernel/Kbuild ]; then
+  sed -i 's/\*X("/*X."/' BakaSU/kernel/Kbuild
+fi
+
 # msm8953 build integration uses these paths; the external sources live at
 # the repository root and are reached through tracked symlinks.
 # BakaSU repo root (the integration paths already include /kernel).

@@ -16,10 +16,17 @@ sub scan {
     my %calls;
     while (<$fh>) {
         chomp;
-        next unless /^__initcall_(\d+)_(\d+)_(.*)(early|rootfs|con|security|[0-7]s?)$/;
-        my ($counter, $line, $fn, $level) = ($1, $2, $3, $4);
+        next unless /^__initcall_/;
+        # Format: __initcall__<modname>__<counter>_<line>_<fn><level>
+        unless (/^__initcall__(\S*?)__(\d+)_(\d+)_(.*)$/) {
+            die "unrecognized initcall symbol in $object: $_\n";
+        }
+        my ($module, $counter, $line, $symbol) = ($1, $2, $3, $4);
+        my ($fn, $level) = $symbol =~ /^(.*)((early|rootfs|con|security|[0-7])s?)$/;
+        die "invalid initcall level in $object: $_\n"
+            unless defined $fn && defined $level;
         die "duplicate initcall counter in $object\n" if exists $calls{$counter};
-        $calls{$counter} = [$level, "${counter}_${line}_${fn}"];
+        $calls{$counter} = [$level, "${module}__${counter}_${line}_${fn}"];
     }
     close $fh or die "nm failed for $object\n";
     for my $counter (sort {$a <=> $b} keys %calls) {
@@ -44,6 +51,7 @@ for my $object (@ARGV) {
     }
     scan($object);
 }
+die "no initcalls found\n" unless @levels;
 print "SECTIONS {\n";
 for my $level (@levels) {
     my $section = $level eq 'con' ? '.con_initcall.init' :

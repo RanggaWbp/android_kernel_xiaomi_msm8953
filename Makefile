@@ -727,8 +727,10 @@ endif
 
 ifdef CONFIG_LTO_CLANG
 ifdef CONFIG_THINLTO
-lto-clang-flags	:= -flto=thin -fvisibility=default
+lto-clang-flags	:= -flto=thin -fsplit-lto-unit -fvisibility=default
 KBUILD_LDFLAGS_MODULE += -T $(srctree)/scripts/module-lto.lds
+# Same ThinLTO import instruction limit as upstream 6.18.
+LDFLAGS		+= -mllvm -import-instr-limit=5
 else
 lto-clang-flags	:= -flto -fvisibility=hidden
 endif
@@ -740,9 +742,10 @@ endif
 
 ifdef CONFIG_LTO
 lto-flags	:= $(lto-clang-flags)
-KBUILD_CFLAGS	+= $(lto-flags)
+KBUILD_CFLAGS	+= -fno-lto $(lto-flags)
+KBUILD_AFLAGS	+= -fno-lto
 
-DISABLE_LTO	:= $(DISABLE_LTO_CLANG)
+DISABLE_LTO	= $(DISABLE_LTO_CLANG)
 export DISABLE_LTO
 
 # LDFINAL_vmlinux and LDFLAGS_FINAL_vmlinux can be set to override
